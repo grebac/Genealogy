@@ -39,6 +39,7 @@ export default async function MemberPage({ params }: Props) {
     return rec ? [{ rec, label: relationLabel(r.kind, rec) }] : []
   })
 
+  const parentCount = rel.parents.get(id)?.length ?? 0
   const deceased = Boolean(person.deathDate || person.deathYear)
   const places: { label: string; place: Place }[] = [
     person.origin && { label: 'Origine de la famille', place: person.origin },
@@ -77,6 +78,32 @@ export default async function MemberPage({ params }: Props) {
           {roleLabel(self, rel)}
         </p>
       </header>
+
+      <section className="mt-12 border-t border-sand pt-8" aria-labelledby="completer">
+        <h2 id="completer" className="font-display text-xl">Compléter l’arbre</h2>
+        {user ? (
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Link href={`/ajouter?de=${id}&lien=child`} className="btn btn-quiet">+ Enfant</Link>
+            <Link href={`/ajouter?de=${id}&lien=partner`} className="btn btn-quiet">+ Conjoint·e</Link>
+            {parentCount < 2 && <Link href={`/ajouter?de=${id}&lien=parent`} className="btn btn-quiet">+ Parent</Link>}
+            {parentCount > 0 && <Link href={`/ajouter?de=${id}&lien=sibling`} className="btn btn-quiet">+ Frère ou sœur</Link>}
+          </div>
+        ) : (
+          <>
+            <p className="mt-3 max-w-[48ch] text-ink-soft text-pretty">
+              Inscrivez-vous pour ajouter des proches à l’arbre et des photos.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <Link href={`/inscription?redirect=${encodeURIComponent(`/membres/${id}`)}`} className="btn btn-primary">
+                S’inscrire
+              </Link>
+              <Link href={`/connexion?redirect=${encodeURIComponent(`/membres/${id}`)}`} className="btn btn-quiet">
+                Se connecter
+              </Link>
+            </div>
+          </>
+        )}
+      </section>
 
       {family.length > 0 && (
         <section className="mt-12 border-t border-sand pt-8" aria-labelledby="famille">

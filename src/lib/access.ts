@@ -3,11 +3,13 @@ import type { Access, FieldAccess } from 'payload'
 /**
  * Règles d'accès centralisées.
  *
- * Deux rôles :
- *  - `admin`  : tout (créer/modifier/supprimer des membres, gérer les comptes, réglages).
- *  - `family` : consulter l'arbre et ajouter / remplacer des photos. Rien d'autre.
+ * Trois niveaux :
+ *  - visiteur : consulte l'arbre (si « Arbre public » est coché). Aucune écriture.
+ *  - `family` (inscrit) : ajoute des personnes et des photos depuis le site. Modifie et supprime rien d'autre.
+ *  - `admin`  : tout (modifier / supprimer des membres, gérer les comptes, réglages).
  *
- * La consultation publique (sans compte) se règle dans l'admin : Réglages du site → « Arbre public ».
+ * L'inscription et l'ajout de personnes passent par des actions serveur (`app/(frontend)/actions.ts`),
+ * qui valident les données : la création directe via l'API reste réservée aux administrateurs.
  */
 
 export const isAdmin: Access = ({ req }) => req.user?.role === 'admin'

@@ -194,6 +194,10 @@ export interface Person {
    */
   order?: number | null;
   /**
+   * Compte qui a ajouté cette personne depuis le site (modération).
+   */
+  createdBy?: (number | null) | User;
+  /**
    * Calculé automatiquement.
    */
   fullName?: string | null;
@@ -253,7 +257,7 @@ export interface Media {
   };
 }
 /**
- * Comptes de la famille. Un compte « Membre de la famille » peut consulter l'arbre et ajouter des photos.
+ * Comptes créés par inscription sur le site ou ici. Un compte « Membre inscrit » peut ajouter des personnes et des photos, rien de plus.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "users".
@@ -408,6 +412,7 @@ export interface PeopleSelect<T extends boolean = true> {
   parents?: T;
   partners?: T;
   order?: T;
+  createdBy?: T;
   fullName?: T;
   updatedAt?: T;
   createdAt?: T;
@@ -540,7 +545,7 @@ export interface Setting {
   siteTitle: string;
   tagline?: string | null;
   /**
-   * Décoché (recommandé) : une connexion est demandée pour voir l'arbre. Coché : toute personne ayant le lien peut le consulter. Dans les deux cas, seuls les comptes connectés peuvent ajouter des photos.
+   * Coché : toute personne ayant le lien peut consulter l'arbre. Décoché : une connexion est demandée. Dans les deux cas, il faut un compte pour ajouter des personnes ou des photos.
    */
   publicTree?: boolean | null;
   updatedAt?: string | null;

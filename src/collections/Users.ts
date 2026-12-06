@@ -22,7 +22,7 @@ export const Users: CollectionConfig = {
     defaultColumns: ['email', 'name', 'role'],
     group: 'Administration',
     description:
-      "Comptes de la famille. Un compte « Membre de la famille » peut consulter l'arbre et ajouter des photos.",
+      "Comptes créés par inscription sur le site ou ici. Un compte « Membre inscrit » peut ajouter des personnes et des photos, rien de plus.",
   },
   auth: {
     tokenExpiration: 60 * 60 * 24 * 30, // 30 jours : on ne veut pas redemander le mot de passe à tata chaque semaine
@@ -46,7 +46,7 @@ export const Users: CollectionConfig = {
       required: true,
       defaultValue: 'family',
       options: [
-        { label: 'Membre de la famille (consulte et ajoute des photos)', value: 'family' },
+        { label: 'Membre inscrit (ajoute des personnes et des photos)', value: 'family' },
         { label: 'Administrateur', value: 'admin' },
       ],
       // Empêche un membre de s'octroyer le rôle admin.

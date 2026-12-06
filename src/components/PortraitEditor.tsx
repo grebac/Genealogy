@@ -166,10 +166,10 @@ export function PortraitEditor({ personId, firstName, lastName, src, canEdit }: 
         </div>
       ) : (
         <a
-          href={`/connexion?redirect=${encodeURIComponent(`/membres/${personId}`)}`}
+          href={`/inscription?redirect=${encodeURIComponent(`/membres/${personId}`)}`}
           className="btn btn-quiet mt-7"
         >
-          Se connecter pour ajouter une photo
+          S’inscrire pour ajouter une photo
         </a>
       )}
     </div>

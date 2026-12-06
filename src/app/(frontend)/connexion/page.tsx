@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 
 import { getCurrentUser, getSettings, safeRedirect } from '@/lib/auth'
@@ -22,12 +23,15 @@ export default async function LoginPage({ searchParams }: Props) {
       <h1 className="mt-9 font-display text-3xl">Connexion</h1>
       <p className="mt-3 text-center text-ink-soft text-pretty">
         {publicTree
-          ? 'Connectez-vous pour ajouter ou remplacer des photos.'
+          ? 'Connectez-vous pour ajouter des proches et des photos.'
           : 'Cet arbre est réservé à la famille. Connectez-vous pour le consulter.'}
       </p>
       <LoginForm redirectTo={target} />
-      <p className="mt-8 text-center text-sm text-ink-soft text-pretty">
-        Pas encore de compte ? Demandez-en un à la personne qui gère le site.
+      <p className="mt-8 text-center text-sm text-ink-soft">
+        Pas encore de compte ?{' '}
+        <Link href={`/inscription?redirect=${encodeURIComponent(target)}`} className="font-semibold text-cedar underline underline-offset-2">
+          S’inscrire
+        </Link>
       </p>
     </main>
   )

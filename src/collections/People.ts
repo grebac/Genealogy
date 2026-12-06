@@ -69,7 +69,7 @@ const cleanupDeletedPhoto: CollectionAfterDeleteHook = async ({ doc, req }) => {
 }
 
 /**
- * Les membres « famille » ne peuvent modifier que la photo : tous les autres champs sont
+ * Les inscrits ne peuvent modifier que la photo : tous les autres champs sont
  * réservés aux administrateurs (appliqué récursivement dans onglets / lignes).
  */
 const adminOnly = (fields: Field[], except: string[] = []): Field[] =>
@@ -204,6 +204,14 @@ const fields: Field[] = [
     ],
   },
   {
+    name: 'createdBy',
+    type: 'relationship',
+    relationTo: 'users',
+    label: 'Ajouté par',
+    admin: { readOnly: true, position: 'sidebar', description: "Compte qui a ajouté cette personne depuis le site (modération)." },
+    access: { read: isAdminField },
+  },
+  {
     name: 'fullName',
     type: 'text',
     label: 'Nom complet',
@@ -232,6 +240,7 @@ export const People: CollectionConfig = {
   defaultSort: 'fullName',
   access: {
     read: canViewTree,
+    // L'ajout par un inscrit passe par l'action serveur `addPerson` (validation, limites) : pas d'écriture directe.
     create: isAdmin,
     // Tout compte connecté peut mettre à jour… mais les champs sont verrouillés sauf `photo` (voir adminOnly).
     update: isLoggedIn,

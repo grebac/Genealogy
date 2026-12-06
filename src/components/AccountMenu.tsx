@@ -24,9 +24,14 @@ export function AccountMenu({ user }: Props) {
 
   if (!user) {
     return (
-      <a href="/connexion" className="btn btn-quiet !min-h-10 !px-4 !text-[15px]">
-        Se connecter
-      </a>
+      <div className="flex items-center gap-2">
+        <a href="/connexion" className="btn btn-quiet !min-h-10 !px-4 !text-[15px]">
+          Se connecter
+        </a>
+        <a href="/inscription" className="btn btn-primary !hidden !min-h-10 !px-4 !text-[15px] sm:!inline-flex">
+          S’inscrire
+        </a>
+      </div>
     )
   }
 

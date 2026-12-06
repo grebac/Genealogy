@@ -29,10 +29,10 @@ export const Settings: GlobalConfig = {
       name: 'publicTree',
       type: 'checkbox',
       label: 'Arbre public',
-      defaultValue: false,
+      defaultValue: true,
       admin: {
         description:
-          "Décoché (recommandé) : une connexion est demandée pour voir l'arbre. Coché : toute personne ayant le lien peut le consulter. Dans les deux cas, seuls les comptes connectés peuvent ajouter des photos.",
+          "Coché : toute personne ayant le lien peut consulter l'arbre. Décoché : une connexion est demandée. Dans les deux cas, il faut un compte pour ajouter des personnes ou des photos.",
       },
     },
   ],
