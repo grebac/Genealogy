@@ -1,0 +1,487 @@
+@import 'tailwindcss';
+@import '@fontsource/young-serif/index.css';
+@import '@fontsource-variable/hanken-grotesk/wght.css';
+
+/*
+ * Identité : « l'arche ».
+ * Chaque portrait est cadré dans une niche à arc, comme une porte ou une fenêtre de médina.
+ * Tout le reste reste calme : ivoire, brun chaud, vert cèdre pour l'action, safran pour l'union.
+ */
+@theme {
+  --font-display: 'Young Serif', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Hanken Grotesk Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --color-paper: #f7f1e3;
+  --color-paper-deep: #efe6d0;
+  --color-sand: #ddd0b1;
+  --color-line: #b9a987;
+  --color-ink: #2b2722;
+  --color-ink-soft: #675f52;
+  --color-cedar: #2d5b4f;
+  --color-cedar-deep: #1f4238;
+  --color-saffron: #c98a2b;
+  --color-danger: #9b2c2c;
+
+  --shadow-soft: 0 1px 2px rgb(70 50 20 / 0.08), 0 8px 24px -10px rgb(70 50 20 / 0.28);
+}
+
+:root {
+  color-scheme: light;
+  --header-h: 56px;
+}
+
+html {
+  background: var(--color-paper);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-cedar);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-saffron) 35%, transparent);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * L'arche (portrait)
+ * --------------------------------------------------------------------------------------------- */
+.arch {
+  --arch-w: 92px;
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--arch-w);
+  aspect-ratio: 23 / 30;
+  overflow: hidden;
+  border-radius: calc(var(--arch-w) / 2) calc(var(--arch-w) / 2) 14px 14px;
+  background: var(--color-paper-deep);
+  /* anneau : un filet de papier puis un filet de sable, comme le cadre d'une niche */
+  box-shadow:
+    0 0 0 3px var(--color-paper),
+    0 0 0 4.5px var(--color-line),
+    0 10px 18px -10px rgb(70 50 20 / 0.45);
+}
+
+.arch > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Sans photo : une teinte stable par personne et les initiales dans une niche gravée. */
+.arch-placeholder {
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: calc(var(--arch-w) * 0.3);
+  line-height: 1;
+  color: rgb(43 39 34 / 0.78);
+  letter-spacing: 0.02em;
+}
+.arch-placeholder::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--arch-w) * 0.07);
+  border: 1.5px solid rgb(43 39 34 / 0.2);
+  border-radius: calc(var(--arch-w) / 2 - var(--arch-w) * 0.07) calc(var(--arch-w) / 2 - var(--arch-w) * 0.07) 9px 9px;
+  pointer-events: none;
+}
+.tone-0 { background: #bccaaf; }
+.tone-1 { background: #e3cd9f; }
+.tone-2 { background: #dfbcae; }
+.tone-3 { background: #b3c7cf; }
+.tone-4 { background: #cabcd2; }
+
+/* ---------------------------------------------------------------------------------------------
+ * Arbre
+ * --------------------------------------------------------------------------------------------- */
+.tree-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none; /* tout geste est géré par le composant : glisser, pincer */
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
+}
+.tree-viewport[data-dragging='true'] {
+  cursor: grabbing;
+}
+.tree-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.tree-stage[data-animating='true'] {
+  transition: transform 520ms cubic-bezier(0.22, 0.8, 0.26, 1);
+}
+
+.tree-links path {
+  fill: none;
+  stroke: var(--color-line);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+.tree-links .couple-line {
+  stroke: var(--color-saffron);
+  stroke-width: 2;
+}
+.tree-links .couple-knot {
+  fill: var(--color-paper);
+  stroke: var(--color-saffron);
+  stroke-width: 2;
+}
+
+.person-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 120px;
+  height: 184px;
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+.person-card:focus-visible {
+  outline: none;
+}
+.person-card:focus-visible .arch {
+  outline: 3px solid var(--color-cedar);
+  outline-offset: 7px;
+}
+.person-card .arch {
+  transition: transform 140ms ease;
+}
+.person-card:active .arch {
+  transform: scale(0.96);
+}
+.person-card[data-alias='true'] .arch {
+  opacity: 0.72;
+  box-shadow:
+    0 0 0 3px var(--color-paper),
+    0 0 0 4.5px var(--color-line);
+}
+.person-card[data-alias='true'] .card-first {
+  color: var(--color-ink-soft);
+}
+
+.person-card[data-focused='true'] .arch {
+  box-shadow:
+    0 0 0 3px var(--color-paper),
+    0 0 0 6px var(--color-saffron),
+    0 10px 18px -10px rgb(70 50 20 / 0.45);
+}
+
+.card-role {
+  position: relative;
+  z-index: 1;
+  margin-top: -11px;
+  padding: 1px 9px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-paper);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+.card-first {
+  max-width: 120px;
+  margin-top: 6px;
+  overflow: hidden;
+  font-size: 15.5px;
+  font-weight: 680;
+  line-height: 20px;
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-last {
+  max-width: 120px;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--color-ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-toggle {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-paper);
+  color: var(--color-ink-soft);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.branch-toggle::before {
+  content: '';
+  position: absolute;
+  inset: -9px; /* zone tactile de 44 px */
+}
+.branch-toggle[aria-expanded='false'] {
+  border-color: var(--color-cedar);
+  background: var(--color-cedar);
+  color: #fff;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Commandes flottantes
+ * --------------------------------------------------------------------------------------------- */
+.fab {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid var(--color-sand);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-paper) 94%, white);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.fab:active {
+  transform: scale(0.93);
+}
+.fab:hover {
+  background: #fff;
+}
+.fab:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.chip-rail {
+  display: flex;
+  gap: 8px;
+  padding: 4px 16px 4px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.chip-rail::-webkit-scrollbar {
+  display: none;
+}
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px 0 6px;
+  scroll-snap-align: start;
+  border: 1px solid var(--color-sand);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-paper) 94%, white);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-soft);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 650;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.chip[aria-pressed='true'] {
+  border-color: var(--color-cedar);
+  background: var(--color-cedar);
+  color: #fff;
+}
+.chip .arch {
+  --arch-w: 24px;
+  box-shadow: none;
+  border-radius: 12px 12px 5px 5px;
+}
+.chip .arch.arch-placeholder::after {
+  display: none;
+}
+.chip .arch.arch-placeholder {
+  font-size: 10px;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Boutons et formulaires
+ * --------------------------------------------------------------------------------------------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.btn:active {
+  transform: scale(0.98);
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.btn-primary {
+  background: var(--color-cedar);
+  color: #fff;
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-cedar-deep);
+}
+.btn-quiet {
+  border-color: var(--color-line);
+  background: transparent;
+  color: var(--color-ink);
+}
+.btn-quiet:hover:not(:disabled) {
+  background: var(--color-paper-deep);
+}
+
+.field {
+  display: block;
+  width: 100%;
+  min-height: 50px;
+  padding: 0 16px;
+  border: 1.5px solid var(--color-line);
+  border-radius: 14px;
+  background: #fffdf8;
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 16px; /* 16 px : évite le zoom automatique d'iOS */
+}
+.field:focus {
+  outline: 3px solid color-mix(in srgb, var(--color-cedar) 35%, transparent);
+  outline-offset: 0;
+  border-color: var(--color-cedar);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Page individuelle
+ * --------------------------------------------------------------------------------------------- */
+.portrait {
+  --arch-w: min(72vw, 288px);
+  box-shadow:
+    0 0 0 5px var(--color-paper),
+    0 0 0 6.5px var(--color-line),
+    0 24px 36px -22px rgb(70 50 20 / 0.55);
+}
+.portrait.arch-placeholder {
+  font-size: calc(var(--arch-w) * 0.26);
+}
+
+.relation-link {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 8px 14px 8px 10px;
+  border: 1px solid var(--color-sand);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--color-paper) 92%, white);
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+.relation-link:hover {
+  background: #fff;
+}
+.relation-link:active {
+  transform: scale(0.985);
+}
+.relation-link .arch {
+  --arch-w: 40px;
+  box-shadow: none;
+  border-radius: 20px 20px 8px 8px;
+}
+.relation-link .arch.arch-placeholder::after {
+  display: none;
+}
+.relation-link .arch.arch-placeholder {
+  font-size: 13px;
+}
+
+/* Parcours géographique : un fil vertical relie les lieux. */
+.places {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.places > li {
+  position: relative;
+  padding: 0 0 28px 40px;
+}
+.places > li:last-child {
+  padding-bottom: 0;
+}
+.places > li::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 30px;
+  bottom: -4px;
+  border-left: 1.5px dashed var(--color-line);
+}
+.places > li:last-child::before {
+  display: none;
+}
+.places > li::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--color-saffron);
+  border-radius: 50%;
+  background: var(--color-paper);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
