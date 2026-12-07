@@ -21,7 +21,7 @@ const text = (value: FormDataEntryValue | null, max: number) =>
 
 const HOUR = 60 * 60 * 1000
 const MAX_SIGNUPS_PER_HOUR = 40
-const MAX_ADDS_PER_DAY = 25
+const MAX_ADDS_PER_DAY = 400
 
 // ---------------------------------------------------------------------------------------------
 // Inscription
