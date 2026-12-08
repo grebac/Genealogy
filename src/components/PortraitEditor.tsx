@@ -3,7 +3,10 @@
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 
+import { uploadPortrait } from '@/lib/uploadPortrait'
+
 import { Avatar } from './Avatar'
+import { PhotoCropper } from './PhotoCropper'
 
 type Props = {
   personId: string
@@ -15,48 +18,14 @@ type Props = {
   canEdit: boolean
 }
 
-const MAX_SIDE = 2000
-
-/**
- * Les photos de téléphone font 5 à 12 Mo, et les fonctions Vercel refusent plus de 4,5 Mo.
- * On réduit donc l'image dans le navigateur (en respectant son orientation) avant l'envoi : ~300 Ko à 1 Mo.
- * Payload produit ensuite les formats WebP (miniature, carte, portrait).
- */
-async function shrink(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-  const ratio = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.round(bitmap.width * ratio)
-  canvas.height = Math.round(bitmap.height * ratio)
-  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88))
-  if (!blob) throw new Error('Image illisible')
-  return blob
-}
-
-const messageFor = (status: number) =>
-  status === 401 || status === 403
-    ? 'Votre session a expiré. Reconnectez-vous, puis réessayez.'
-    : status === 413
-      ? 'Cette photo est trop lourde. Essayez-en une autre.'
-      : 'La photo n’a pas pu être enregistrée. Vérifiez votre connexion et réessayez.'
-
 export function PortraitEditor({ personId, firstName, lastName, src, canEdit }: Props) {
   const router = useRouter()
   const input = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
-  const [preview, setPreview] = useState<string | null>(null)
+  const exportRef = useRef<(() => Promise<Blob>) | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
-
-  useEffect(() => {
-    if (!file) return setPreview(null)
-    const url = URL.createObjectURL(file)
-    setPreview(url)
-    return () => URL.revokeObjectURL(url)
-  }, [file])
 
   // La nouvelle photo est arrivée depuis le serveur : on quitte l'aperçu.
   useEffect(() => {
@@ -82,48 +51,29 @@ export function PortraitEditor({ personId, firstName, lastName, src, canEdit }: 
   }
 
   const save = async () => {
-    if (!file) return
+    if (!file || !exportRef.current) return
     setBusy(true)
     setError(null)
     try {
-      const blob = await shrink(file)
-      const body = new FormData()
-      body.append('file', new File([blob], `${personId}.jpg`, { type: 'image/jpeg' }))
-      body.append('_payload', JSON.stringify({ alt: `${firstName} ${lastName}`.trim() }))
-      const up = await fetch('/api/media', { method: 'POST', body, credentials: 'include' })
-      if (!up.ok) throw new Error(messageFor(up.status))
-      const { doc } = (await up.json()) as { doc: { id: number | string } }
-
-      const patch = await fetch(`/api/people/${personId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ photo: doc.id }),
-      })
-      if (!patch.ok) throw new Error(messageFor(patch.status))
-
+      const blob = await exportRef.current()
+      await uploadPortrait(blob, personId, `${firstName} ${lastName}`.trim())
       setSaved(true)
       if (input.current) input.current.value = ''
       router.refresh()
     } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : messageFor(0))
+      setError(e instanceof Error && e.message ? e.message : 'La photo n’a pas pu être enregistrée. Réessayez.')
     } finally {
       setBusy(false)
     }
   }
 
-  const shown = preview ?? src
-
   return (
     <div className="flex flex-col items-center">
-      <Avatar
-        id={personId}
-        firstName={firstName}
-        lastName={lastName}
-        src={shown}
-        className="portrait"
-        priority
-      />
+      {file ? (
+        <PhotoCropper file={file} exportRef={exportRef} disabled={busy} />
+      ) : (
+        <Avatar id={personId} firstName={firstName} lastName={lastName} src={src} className="portrait" priority />
+      )}
 
       {canEdit ? (
         <div className="mt-7 flex w-full max-w-xs flex-col items-stretch gap-3">
@@ -160,7 +110,7 @@ export function PortraitEditor({ personId, firstName, lastName, src, canEdit }: 
             ) : saved ? (
               <span className="text-cedar">Photo enregistrée.</span>
             ) : file ? (
-              <span className="text-ink-soft">Voici l’aperçu. Rien n’est enregistré tant que vous ne validez pas.</span>
+              <span className="text-ink-soft">Glissez la photo pour la cadrer et zoomez à votre goût. Rien n’est enregistré tant que vous ne validez pas.</span>
             ) : null}
           </p>
         </div>

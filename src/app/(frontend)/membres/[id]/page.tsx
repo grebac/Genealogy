@@ -59,6 +59,11 @@ export default async function MemberPage({ params }: Props) {
           </svg>
           L’arbre
         </Link>
+        {user && (
+          <Link href={`/membres/${id}/modifier`} className="btn btn-quiet !min-h-11 !px-4 !text-[15px]">
+            Modifier
+          </Link>
+        )}
       </div>
 
       <div className="mt-6">
@@ -86,7 +91,7 @@ export default async function MemberPage({ params }: Props) {
             <Link href={`/ajouter?de=${id}&lien=child`} className="btn btn-quiet">+ Enfant</Link>
             <Link href={`/ajouter?de=${id}&lien=partner`} className="btn btn-quiet">+ Conjoint·e</Link>
             {parentCount < 2 && <Link href={`/ajouter?de=${id}&lien=parent`} className="btn btn-quiet">+ Parent</Link>}
-            {parentCount > 0 && <Link href={`/ajouter?de=${id}&lien=sibling`} className="btn btn-quiet">+ Frère ou sœur</Link>}
+            <Link href={`/ajouter?de=${id}&lien=sibling`} className="btn btn-quiet">+ Frère ou sœur</Link>
           </div>
         ) : (
           <>

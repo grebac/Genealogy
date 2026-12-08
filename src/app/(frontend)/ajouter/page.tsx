@@ -7,19 +7,23 @@ import { getCurrentUser } from '@/lib/auth'
 import { getPeople } from '@/lib/people'
 import { buildRelations } from '@/lib/tree/relations'
 
+import type { Relation } from '../actions'
+
 import { AddPersonForm } from './AddPersonForm'
 
 export const metadata: Metadata = { title: 'Ajouter une personne' }
 
 type Props = { searchParams: Promise<{ de?: string; lien?: string }> }
 
-const TITLES = {
+const nameOf = (p: { fullName: string; birthYear: number | null }) => (p.birthYear ? `${p.fullName} (${p.birthYear})` : p.fullName)
+
+const TITLES: Record<Relation, string> = {
   child: 'Ajouter un enfant',
   partner: 'Ajouter un·e conjoint·e',
   parent: 'Ajouter un parent',
   sibling: 'Ajouter un frère ou une sœur',
   first: 'Ajouter la première personne',
-} as const
+}
 
 export default async function AddPersonPage({ searchParams }: Props) {
   const { de, lien } = await searchParams
@@ -28,7 +32,7 @@ export default async function AddPersonPage({ searchParams }: Props) {
   const user = await getCurrentUser()
   if (!user) redirect(`/inscription?redirect=${encodeURIComponent(here)}`)
 
-  const relation = (lien && lien in TITLES ? lien : 'child') as keyof typeof TITLES
+  const relation = (lien && lien in TITLES ? lien : 'child') as Relation
   const { byId, tree } = await getPeople()
   const anchor = de ? byId.get(de) : undefined
 
@@ -39,12 +43,22 @@ export default async function AddPersonPage({ searchParams }: Props) {
   const parentCount = anchor ? (rel.parents.get(anchor.id)?.length ?? 0) : 0
   const partners = anchor ? [...(rel.partners.get(anchor.id) ?? [])].flatMap((id) => (byId.get(id) ? [byId.get(id)!] : [])) : []
 
-  const blocked =
-    relation === 'parent' && parentCount >= 2
-      ? 'Cette personne a déjà ses deux parents.'
-      : relation === 'sibling' && parentCount === 0
-        ? 'Pour ajouter un frère ou une sœur, ajoutez d’abord au moins un parent de cette personne : les fratries en sont déduites.'
-        : null
+  const blocked = relation === 'parent' && parentCount >= 2 ? 'Cette personne a déjà ses deux parents.' : null
+
+  const parents = anchor ? (rel.parents.get(anchor.id) ?? []).flatMap((id) => (byId.get(id) ? [byId.get(id)!] : [])) : []
+  const singleParentChildren = (id: string) => (rel.children.get(id) ?? []).filter((c) => (rel.parents.get(c)?.length ?? 0) === 1)
+  const adoptCount = anchor && relation === 'partner' ? singleParentChildren(anchor.id).length : 0
+
+  // Ce qui sera relié automatiquement, dit avant d'enregistrer.
+  let note: string | undefined
+  if (anchor && relation === 'child' && partners.length === 1) note = `L’enfant sera aussi relié à ${partners[0].firstName}, conjoint·e de ${anchor.firstName}.`
+  if (anchor && relation === 'sibling' && parents.length > 0)
+    note = `Il ou elle aura les mêmes parents que ${anchor.firstName} : ${parents.map((p) => p.firstName).join(' et ')}.`
+  if (anchor && relation === 'parent' && parents.length === 1) {
+    const q = parents[0]
+    const n = singleParentChildren(q.id).length
+    note = `Il ou elle sera le ou la conjoint·e de ${q.firstName}${n > 0 ? ` et le second parent ${n === 1 ? 'de son enfant' : `de ses ${n} enfants`} sans second parent` : ''}.`
+  }
 
   // Nom proposé : celui du père quand on le connaît, sinon celui de la personne de départ.
   const mother = anchor?.gender === 'female'
@@ -85,18 +99,17 @@ export default async function AddPersonPage({ searchParams }: Props) {
       {blocked ? (
         <div className="mt-8 rounded-2xl border border-sand p-5">
           <p className="text-pretty">{blocked}</p>
-          {anchor && relation === 'sibling' && (
-            <Link href={`/ajouter?de=${anchor.id}&lien=parent`} className="btn btn-primary mt-5">
-              Ajouter un parent
-            </Link>
-          )}
         </div>
       ) : (
         <AddPersonForm
           relation={relation}
           anchorId={anchor?.id ?? ''}
           defaultLastName={suggestedLast}
-          partners={relation === 'child' ? partners.map((p) => ({ id: p.id, name: p.fullName })) : []}
+          partners={relation === 'child' ? partners.map((p) => ({ id: p.id, name: nameOf(p) })) : []}
+          adoptCount={adoptCount}
+          adoptName={anchor?.firstName ?? ''}
+          needsCommonParent={relation === 'sibling' && parentCount === 0}
+          note={note}
         />
       )}
     </main>

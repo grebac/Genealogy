@@ -1,7 +1,9 @@
 'use server'
 
 import { getCurrentUser, getPayloadClient } from '@/lib/auth'
-import type { Person } from '@/payload-types'
+import { getPeople } from '@/lib/people'
+import { parsePersonFields, text } from '@/lib/personFields'
+import { buildRelations } from '@/lib/tree/relations'
 
 /**
  * Écritures publiques du site : inscription et ajout d'une personne.
@@ -13,15 +15,9 @@ import type { Person } from '@/payload-types'
 export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error })
 
-const text = (value: FormDataEntryValue | null, max: number) =>
-  String(value ?? '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .slice(0, max)
-
 const HOUR = 60 * 60 * 1000
 const MAX_SIGNUPS_PER_HOUR = 40
-const MAX_ADDS_PER_DAY = 400
+const MAX_ADDS_PER_DAY = 25
 
 // ---------------------------------------------------------------------------------------------
 // Inscription
@@ -73,15 +69,12 @@ export async function signUp(formData: FormData): Promise<ActionResult> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ajout d'une personne
+// Ajout et modification d'une personne
 // ---------------------------------------------------------------------------------------------
 export type Relation = 'child' | 'partner' | 'parent' | 'sibling' | 'first'
 
-const toId = (value: unknown): number | string | null => {
-  if (value && typeof value === 'object' && 'id' in value) return (value as { id: number | string }).id
-  if (typeof value === 'number' || typeof value === 'string') return value
-  return null
-}
+const num = (id: string) => Number(id)
+const uniq = (ids: string[]) => [...new Set(ids.filter(Boolean))]
 
 export async function addPerson(formData: FormData): Promise<ActionResult<{ id: string }>> {
   const user = await getCurrentUser()
@@ -90,18 +83,8 @@ export async function addPerson(formData: FormData): Promise<ActionResult<{ id: 
   const relation = String(formData.get('relation') ?? '') as Relation
   if (!['child', 'partner', 'parent', 'sibling', 'first'].includes(relation)) return fail('Lien de parenté inconnu.')
 
-  const firstName = text(formData.get('firstName'), 60)
-  const lastName = text(formData.get('lastName'), 60)
-  if (!firstName) return fail('Indiquez au moins un prénom.')
-
-  const genderRaw = String(formData.get('gender') ?? '')
-  const gender = genderRaw === 'male' || genderRaw === 'female' ? genderRaw : undefined
-
-  const yearRaw = text(formData.get('birthYear'), 4)
-  const year = yearRaw ? Number(yearRaw) : null
-  if (year !== null && (!Number.isInteger(year) || year < 1700 || year > new Date().getUTCFullYear())) {
-    return fail("L'année de naissance doit être une année à 4 chiffres, par exemple 1962.")
-  }
+  const parsed = parsePersonFields(formData, 'create')
+  if (!parsed.ok) return fail(parsed.error)
 
   const payload = await getPayloadClient()
 
@@ -119,67 +102,145 @@ export async function addPerson(formData: FormData): Promise<ActionResult<{ id: 
     if (totalDocs >= MAX_ADDS_PER_DAY) return fail('Vous avez ajouté beaucoup de personnes aujourd’hui. Reprenez demain.')
   }
 
-  const data: Record<string, unknown> = {
-    firstName,
-    lastName: lastName || undefined, // à défaut : « Amrani » (valeur par défaut de la collection)
-    gender,
-    createdBy: user.id,
-    ...(year ? { birthDate: new Date(Date.UTC(year, 0, 1, 12)).toISOString(), datesYearOnly: true } : {}),
-  }
+  const { byId, tree } = await getPeople()
+  const rel = buildRelations(tree)
+  const data: Record<string, unknown> = { ...parsed.data, createdBy: user.id }
+  /** Étapes à exécuter une fois la personne créée (liaisons automatiques avec le conjoint, etc.). */
+  const steps: ((newId: number) => Promise<void>)[] = []
 
-  // Personne de référence (sauf pour la toute première personne de l'arbre)
-  let anchor: Person | null = null
   if (relation === 'first') {
-    const { totalDocs } = await payload.count({ collection: 'people', overrideAccess: true })
-    if (totalDocs > 0) return fail("L'arbre a déjà des membres : ajoutez la personne depuis la fiche d'un proche.")
+    if (tree.length > 0) return fail("L'arbre a déjà des membres : ajoutez la personne depuis la fiche d'un proche.")
   } else {
-    try {
-      anchor = await payload.findByID({ collection: 'people', id: String(formData.get('anchor') ?? ''), depth: 0, overrideAccess: true })
-    } catch {
-      return fail("La personne de départ n'existe plus.")
-    }
-  }
+    const anchor = byId.get(String(formData.get('anchor') ?? ''))
+    if (!anchor) return fail("La personne de départ n'existe plus.")
+    const aId = anchor.id
+    const aParents = rel.parents.get(aId) ?? []
 
-  const anchorParents = (anchor?.parents ?? []).map(toId).filter((x): x is number | string => x !== null)
-
-  if (anchor) {
     if (relation === 'child') {
-      const parents: (number | string)[] = [anchor.id]
-      const other = String(formData.get('otherParent') ?? '')
-      if (other && other !== String(anchor.id)) {
+      // Enfant de X : il devient automatiquement l'enfant de son conjoint (choix proposé s'il y en a plusieurs).
+      const partners = [...(rel.partners.get(aId) ?? [])]
+      const raw = formData.get('otherParent')
+      const other = raw === null ? (partners.length === 1 ? partners[0] : '') : String(raw)
+      if (other && !partners.includes(other)) return fail("L'autre parent doit être un conjoint de cette personne.")
+      data.parents = other ? [num(aId), num(other)] : [num(aId)]
+    }
+
+    if (relation === 'partner') {
+      data.partners = [num(aId)]
+      // Les enfants de X qui n'ont pas d'autre parent deviennent aussi ceux du nouveau conjoint.
+      if (formData.get('adoptChildren') === 'on') {
+        const kids = (rel.children.get(aId) ?? []).filter((c) => (rel.parents.get(c)?.length ?? 0) === 1)
+        steps.push(async (newId) => {
+          for (const kid of kids) {
+            await payload.update({ collection: 'people', id: num(kid), data: { parents: [num(aId), newId] }, overrideAccess: true })
+          }
+        })
+      }
+    }
+
+    if (relation === 'parent') {
+      if (aParents.length >= 2) return fail('Cette personne a déjà ses deux parents.')
+      if (aParents.length === 1) {
+        // Second parent : il devient le conjoint du premier, et tous leurs enfants « à parent unique » deviennent aussi les siens.
+        const q = aParents[0]
+        data.partners = [num(q)]
+        const kids = (rel.children.get(q) ?? []).filter((c) => (rel.parents.get(c)?.length ?? 0) === 1)
+        steps.push(async (newId) => {
+          for (const kid of kids) {
+            await payload.update({ collection: 'people', id: num(kid), data: { parents: [num(q), newId] }, overrideAccess: true })
+          }
+        })
+      } else {
+        steps.push(async (newId) => {
+          await payload.update({ collection: 'people', id: num(aId), data: { parents: [newId] }, overrideAccess: true })
+        })
+      }
+    }
+
+    if (relation === 'sibling') {
+      if (aParents.length > 0) {
+        data.parents = aParents.map(num)
+      } else {
+        // Sans parent connu, on crée un parent commun (à compléter ensuite) : c'est lui qui relie la fratrie.
+        const commonName = text(formData.get('commonParent'), 60)
+        if (!commonName) return fail('Indiquez le prénom d’un parent commun : les frères et sœurs sont reliés par leurs parents.')
         try {
-          const o = await payload.findByID({ collection: 'people', id: other, depth: 0, overrideAccess: true })
-          parents.push(o.id)
-        } catch {
-          return fail("L'autre parent n'existe plus.")
+          const parent = await payload.create({
+            collection: 'people',
+            data: { firstName: commonName, lastName: anchor.lastName, createdBy: user.id },
+            overrideAccess: true,
+          })
+          await payload.update({ collection: 'people', id: num(aId), data: { parents: [parent.id] }, overrideAccess: true })
+          data.parents = [parent.id]
+        } catch (error) {
+          payload.logger.error({ err: error, msg: 'Création du parent commun échouée' })
+          return fail("L'ajout n'a pas abouti. Réessayez dans un instant.")
         }
       }
-      data.parents = parents
-    } else if (relation === 'partner') {
-      data.partners = [anchor.id]
-    } else if (relation === 'sibling') {
-      if (anchorParents.length === 0) return fail('Ajoutez d’abord les parents de cette personne : les frères et sœurs en sont déduits.')
-      data.parents = anchorParents
-    } else if (relation === 'parent') {
-      if (anchorParents.length >= 2) return fail('Cette personne a déjà deux parents.')
     }
   }
 
-  let created
   try {
-    created = await payload.create({ collection: 'people', data: data as never, overrideAccess: true })
-    if (anchor && relation === 'parent') {
-      await payload.update({
-        collection: 'people',
-        id: anchor.id,
-        data: { parents: [...anchorParents, created.id] } as never,
-        overrideAccess: true,
-      })
-    }
+    const created = await payload.create({ collection: 'people', data: data as never, overrideAccess: true })
+    for (const step of steps) await step(created.id as number)
+    return { ok: true, id: String(created.id) }
   } catch (error) {
     payload.logger.error({ err: error, msg: "Ajout d'une personne échoué" })
     return fail("L'ajout n'a pas abouti. Réessayez dans un instant.")
   }
+}
 
-  return { ok: true, id: String(created.id) }
+export async function updatePerson(formData: FormData): Promise<ActionResult<{ id: string }>> {
+  const user = await getCurrentUser()
+  if (!user) return fail('Connectez-vous pour modifier une fiche.')
+
+  const parsed = parsePersonFields(formData, 'update')
+  if (!parsed.ok) return fail(parsed.error)
+
+  const { byId, tree } = await getPeople()
+  const id = String(formData.get('personId') ?? '')
+  if (!byId.has(id)) return fail("Cette personne n'existe plus.")
+  const rel = buildRelations(tree)
+
+  const parents = uniq(formData.getAll('parent').map(String)).filter((x) => x !== id)
+  const partners = uniq(formData.getAll('partner').map(String)).filter((x) => x !== id)
+  if (parents.length > 2) return fail('Une personne a deux parents au maximum.')
+  if ([...parents, ...partners].some((x) => !byId.has(x))) return fail("Une des personnes choisies n'existe plus.")
+  if (parents.some((p) => partners.includes(p))) return fail('Un parent ne peut pas aussi être conjoint·e.')
+
+  // Pas de boucle : un parent ne peut pas être un descendant de la personne.
+  const descendants = new Set<string>()
+  const stack = [...(rel.children.get(id) ?? [])]
+  while (stack.length) {
+    const next = stack.pop()!
+    if (descendants.has(next)) continue
+    descendants.add(next)
+    stack.push(...(rel.children.get(next) ?? []))
+  }
+  if (parents.some((p) => descendants.has(p))) return fail('Un parent ne peut pas être un descendant de cette personne.')
+
+  const payload = await getPayloadClient()
+  try {
+    await payload.update({
+      collection: 'people',
+      id: num(id),
+      data: { ...parsed.data, parents: parents.map(num), partners: partners.map(num) } as never,
+      overrideAccess: true,
+    })
+    // Un lien de couple se saisit d'un seul côté : si on retire un·e conjoint·e ici, on retire aussi le lien enregistré chez l'autre.
+    for (const other of tree) {
+      if (other.partnerIds.includes(id) && !partners.includes(other.id)) {
+        await payload.update({
+          collection: 'people',
+          id: num(other.id),
+          data: { partners: other.partnerIds.filter((x) => x !== id).map(num) } as never,
+          overrideAccess: true,
+        })
+      }
+    }
+  } catch (error) {
+    payload.logger.error({ err: error, msg: "Modification d'une personne échouée" })
+    return fail("L'enregistrement n'a pas abouti. Réessayez dans un instant.")
+  }
+  return { ok: true, id }
 }
