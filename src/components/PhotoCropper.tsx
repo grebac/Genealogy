@@ -26,7 +26,7 @@ type View = { z: number; x: number; y: number }
 
 export function PhotoCropper({ file, exportRef, size = 'min(72vw, 288px)', disabled }: Props) {
   const box = useRef<HTMLDivElement>(null)
-  const bitmap = useRef<ImageBitmap | null>(null)
+  const source = useRef<HTMLImageElement | null>(null)
   const [url, setUrl] = useState<string | null>(null)
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
   const [boxW, setBoxW] = useState(0)
@@ -62,25 +62,29 @@ export function PhotoCropper({ file, exportRef, size = 'min(72vw, 288px)', disab
     apply({ z: nz, ...clampPos(cx - ix * s1, cy - iy * s1, s1) })
   }
 
-  // Chargement : l'image affichée et le bitmap exporté viennent du même fichier, orientation EXIF comprise.
+  // Chargement par un élément <img> : compatible avec tous les navigateurs (Safari compris) et il respecte l'orientation EXIF.
+  // L'affichage et l'export viennent ainsi du même objet.
   useEffect(() => {
     const u = URL.createObjectURL(file)
     setUrl(u)
     setDims(null)
     setFailed(false)
+    source.current = null
     let cancelled = false
-    createImageBitmap(file, { imageOrientation: 'from-image' })
-      .then((bmp) => {
-        if (cancelled) return bmp.close()
-        bitmap.current = bmp
-        setDims({ w: bmp.width, h: bmp.height })
-      })
-      .catch(() => !cancelled && setFailed(true))
+    const img = new Image()
+    img.onload = () => {
+      if (cancelled) return
+      if (!img.naturalWidth || !img.naturalHeight) return setFailed(true)
+      source.current = img
+      setDims({ w: img.naturalWidth, h: img.naturalHeight })
+    }
+    img.onerror = () => !cancelled && setFailed(true)
+    img.src = u
     return () => {
       cancelled = true
+      img.onload = img.onerror = null
       URL.revokeObjectURL(u)
-      bitmap.current?.close()
-      bitmap.current = null
+      source.current = null
     }
   }, [file])
 
@@ -118,22 +122,40 @@ export function PhotoCropper({ file, exportRef, size = 'min(72vw, 288px)', disab
   // Export : exactement la zone visible.
   useEffect(() => {
     exportRef.current = async () => {
-      const bmp = bitmap.current
-      if (!bmp || !boxW) throw new Error('La photo n’est pas encore chargée.')
-      const { z, x, y } = v.current
-      const s = cover * z
-      const sw = boxW / s
-      const outW = Math.min(OUT_W, Math.round(sw))
-      const outH = Math.round(outW * RATIO)
-      const canvas = document.createElement('canvas')
-      canvas.width = outW
-      canvas.height = outH
-      const ctx = canvas.getContext('2d')!
-      ctx.imageSmoothingQuality = 'high'
-      ctx.drawImage(bmp, -x / s, -y / s, sw, boxH / s, 0, 0, outW, outH)
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9))
-      if (!blob) throw new Error('Cette image ne peut pas être lue.')
-      return blob
+      const img = source.current
+      if (!img || !boxW) throw new Error('La photo n’est pas encore chargée. Patientez un instant puis réessayez.')
+      try {
+        const { z, x, y } = v.current
+        const s = cover * z
+        const sw = boxW / s
+        const sx = Math.max(0, -x / s)
+        const sy = Math.max(0, -y / s)
+        const sh = boxH / s
+        const outW = Math.max(1, Math.min(OUT_W, Math.round(sw)))
+        const outH = Math.max(1, Math.round(outW * RATIO))
+        const canvas = document.createElement('canvas')
+        canvas.width = outW
+        canvas.height = outH
+        const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('canvas')
+        ctx.imageSmoothingQuality = 'high'
+        ctx.drawImage(img, sx, sy, Math.min(sw, img.naturalWidth - sx), Math.min(sh, img.naturalHeight - sy), 0, 0, outW, outH)
+        const blob = await new Promise<Blob | null>((resolve) => {
+          try {
+            canvas.toBlob(resolve, 'image/jpeg', 0.9)
+          } catch {
+            resolve(null)
+          }
+        })
+        if (blob) return blob
+        // Repli pour les navigateurs sans toBlob.
+        const data = canvas.toDataURL('image/jpeg', 0.9).split(',')[1]
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+        return new Blob([bytes], { type: 'image/jpeg' })
+      } catch (error) {
+        console.error('Export de la photo impossible', error)
+        throw new Error('Cette photo n’a pas pu être préparée. Essayez-en une autre (JPEG ou PNG).')
+      }
     }
     return () => {
       exportRef.current = null
