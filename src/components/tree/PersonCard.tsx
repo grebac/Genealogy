@@ -7,13 +7,12 @@ import type { TreePerson } from '@/lib/tree/types'
 type Props = {
   person: TreePerson
   role: string
-  alias: boolean
   focused?: boolean
   x: number
   y: number
 }
 
-export function PersonCard({ person, role, alias, focused, x, y }: Props) {
+export function PersonCard({ person, role, focused, x, y }: Props) {
   const style: CSSProperties = { left: x, top: y }
   return (
     <Link
@@ -21,11 +20,10 @@ export function PersonCard({ person, role, alias, focused, x, y }: Props) {
       prefetch={false}
       draggable={false}
       className="person-card"
-      data-alias={alias}
       data-focused={focused ? 'true' : undefined}
       data-card=""
       style={style}
-      aria-label={`${person.firstName} ${person.lastName}, ${role.toLowerCase()}${alias ? ' (voir sa propre branche)' : ''}`}
+      aria-label={`${person.firstName} ${person.lastName}, ${role.toLowerCase()}`}
     >
       <Avatar
         id={person.id}

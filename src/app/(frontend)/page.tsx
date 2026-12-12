@@ -8,7 +8,7 @@ type Props = { searchParams: Promise<{ focus?: string | string[] }> }
 
 export default async function HomePage({ searchParams }: Props) {
   await requireViewer('/')
-  const [{ tree }, user, { siteTitle }, params] = await Promise.all([
+  const [{ tree }, user, { siteTitle, startPersonId, initialZoom }, params] = await Promise.all([
     getPeople(),
     getCurrentUser(),
     getSettings(),
@@ -44,5 +44,5 @@ export default async function HomePage({ searchParams }: Props) {
     )
   }
 
-  return <TreeViewer people={tree} focusId={focus} />
+  return <TreeViewer people={tree} focusId={focus} startId={startPersonId ?? undefined} initialZoom={initialZoom} />
 }

@@ -548,6 +548,14 @@ export interface Setting {
    * Coché : toute personne ayant le lien peut consulter l'arbre. Décoché : une connexion est demandée. Dans les deux cas, il faut un compte pour ajouter des personnes ou des photos.
    */
   publicTree?: boolean | null;
+  /**
+   * Choisissez l'un des deux membres du couple : l'arbre s'ouvre centré sur ce couple. Vide : l'arbre s'ouvre sur le premier ancêtre.
+   */
+  startPerson?: (number | null) | Person;
+  /**
+   * 100 % = cartes à leur taille de lecture normale. Moins : on voit plus large. Plus : on voit de plus près. S'applique aussi au bouton « Revenir au départ ».
+   */
+  initialZoom?: number | null;
   updatedAt?: string | null;
   createdAt?: string | null;
 }
@@ -559,6 +567,8 @@ export interface SettingsSelect<T extends boolean = true> {
   siteTitle?: T;
   tagline?: T;
   publicTree?: T;
+  startPerson?: T;
+  initialZoom?: T;
   updatedAt?: T;
   createdAt?: T;
   globalType?: T;

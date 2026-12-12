@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 
-import { buildTreeLayout, type Toggle } from '@/lib/tree/layout'
-import { roleLabel } from '@/lib/tree/labels'
-import { buildRelations } from '@/lib/tree/relations'
+import { buildTreeLayout, METRICS, type Toggle } from '@/lib/tree/layout'
+import { fullName, lifeYears, roleLabel } from '@/lib/tree/labels'
+import { buildRelations, comparePeople } from '@/lib/tree/relations'
 import type { TreePerson } from '@/lib/tree/types'
 
 import { Avatar } from '../Avatar'
@@ -27,6 +27,29 @@ const EDGE = 140
 const TAP_SLOP = 7
 /** Décalage des arches par rapport au bord de la carte, pour que le trait du couple touche les cadres. */
 const ARCH_INSET = 9
+/** Place laissée en haut de l'écran à la barre de recherche. */
+const TOP_PAD = 84
+const MAX_RESULTS = 8
+
+/** Minuscules sans accents, pour que « Hélène » se trouve en tapant « helene ». */
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+function searchPeople(people: TreePerson[], query: string): TreePerson[] {
+  const tokens = plain(query).split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return []
+  return people
+    .map((p) => {
+      const words = plain(fullName(p)).split(/[\s'’-]+/)
+      const hay = plain(fullName(p))
+      if (!tokens.every((t) => hay.includes(t))) return null
+      const starts = tokens.every((t) => words.some((w) => w.startsWith(t))) ? 0 : 1
+      return { p, starts }
+    })
+    .filter((x): x is { p: TreePerson; starts: number } => x !== null)
+    .sort((a, b) => a.starts - b.starts || comparePeople(a.p, b.p))
+    .slice(0, MAX_RESULTS)
+    .map((x) => x.p)
+}
 
 const Icon = ({ d }: { d: string }) => (
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -34,13 +57,33 @@ const Icon = ({ d }: { d: string }) => (
   </svg>
 )
 
-export function TreeViewer({ people, focusId }: { people: TreePerson[]; focusId?: string }) {
+type Props = {
+  people: TreePerson[]
+  /** Personne à retrouver au centre (arrivée depuis une fiche). */
+  focusId?: string
+  /** Couple affiché au départ (réglage admin) : l'un de ses deux membres. */
+  startId?: string
+  /** Zoom de départ en % de la taille de lecture normale (réglage admin). */
+  initialZoom?: number
+}
+
+export function TreeViewer({ people, focusId, startId, initialZoom = 100 }: Props) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [mode, setMode] = useState<'detail' | 'overview'>('detail')
   const [activeBranch, setActiveBranch] = useState<string | null>(null)
   const [hint, setHint] = useState(true)
+  const [query, setQuery] = useState('')
+  const [highlight, setHighlight] = useState<string | null>(focusId ?? null)
+  const [kb, setKb] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const pending = useRef<{ pick?: string; view?: 'home' | 'overview' } | null>(null)
 
   const layout = useMemo(() => buildTreeLayout(people, { collapsed }), [people, collapsed])
+  /** Mise en page toute dépliée : sert à retrouver quelles branches ouvrir, et à tout replier d'un coup. */
+  const full = useMemo(() => buildTreeLayout(people), [people])
+  const allKeys = useMemo(() => full.toggles.map((t) => t.key), [full])
+  const results = useMemo(() => searchPeople(people, query), [people, query])
+  const searching = query.trim().length > 0
   const rel = useMemo(() => buildRelations(people), [people])
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people])
 
@@ -124,23 +167,27 @@ export function TreeViewer({ people, focusId }: { people: TreePerson[]; focusId?
     (animate = true) => {
       const { w, h } = size()
       const l = layoutRef.current
-      const k = readableK()
-      // Arbre petit : tout tient déjà, on le centre simplement.
-      if (l.width * k <= w && l.height * k <= h) {
-        commit({ k, x: (w - l.width * k) / 2, y: (h - l.height * k) / 2 }, animate)
+      const k = Math.min(MAX_K, Math.max(0.1, (readableK() * initialZoom) / 100))
+      const start = startId ? l.centres[startId] : undefined
+      if (start) {
+        // Couple choisi dans l'admin.
+        centerOn(start.x, start.y, k, TOP_PAD, animate)
+      } else if (l.width * k <= w && l.height * k <= h - TOP_PAD) {
+        // Arbre petit : tout tient déjà, on le centre simplement.
+        commit({ k, x: (w - l.width * k) / 2, y: TOP_PAD / 2 + (h - l.height * k) / 2 }, animate)
       } else {
-        centerOn(l.focus.x, l.focus.y, k, 36, animate)
+        centerOn(l.focus.x, l.focus.y, k, TOP_PAD, animate)
       }
       setMode('detail')
     },
-    [centerOn, commit, readableK, size],
+    [centerOn, commit, initialZoom, readableK, size, startId],
   )
 
   const goOverview = useCallback(() => {
     const { w, h } = size()
     const l = layoutRef.current
-    const k = Math.min(Math.max(fitK() * 0.96, minK()), 1)
-    commit({ k, x: (w - l.width * k) / 2, y: (h - l.height * k) / 2 }, true)
+    const k = Math.min(Math.max(fitK() * 0.9, minK()), 1)
+    commit({ k, x: (w - l.width * k) / 2, y: TOP_PAD / 2 + (h - l.height * k) / 2 }, true)
     setMode('overview')
     setActiveBranch(null)
   }, [commit, fitK, minK, size])
@@ -150,17 +197,17 @@ export function TreeViewer({ people, focusId }: { people: TreePerson[]; focusId?
       setActiveBranch(personId)
       setMode('detail')
       setHint(false)
-      centerOn(x, y, readableK(), 76, true)
+      centerOn(x, y, readableK(), TOP_PAD, true)
     },
     [centerOn, readableK],
   )
 
   // Vue initiale (avant le premier affichage) et nouvelle mesure quand la fenêtre change.
   useLayoutEffect(() => {
-    const target = focusId ? layoutRef.current.cards.find((c) => c.personId === focusId && !c.alias) : undefined
+    const target = focusId ? layoutRef.current.cards.find((c) => c.personId === focusId) : undefined
     if (target) {
       // Arrivée depuis une fiche : on retrouve la personne au tiers supérieur de l'écran.
-      centerOn(target.x + 60, target.y, readableK(), size().h / 3, false)
+      centerOn(target.x + METRICS.cardW / 2, target.y, readableK(), size().h / 3, false)
     } else {
       goHome(false)
     }
@@ -192,6 +239,82 @@ export function TreeViewer({ people, focusId }: { people: TreePerson[]; focusId?
     const t = layout.toggles.find((x) => x.key === a.key)
     if (t) commit({ k: view.current.k, x: a.sx - t.x * view.current.k, y: a.sy - t.y * view.current.k })
   }, [layout, commit])
+
+  /** Centre la vue sur une carte (si elle est visible). */
+  const focusPerson = useCallback(
+    (id: string) => {
+      const c = layoutRef.current.cards.find((x) => x.personId === id)
+      if (!c) return
+      centerOn(c.x + METRICS.cardW / 2, c.y, Math.max(view.current.k, readableK()), size().h / 3, true)
+    },
+    [centerOn, readableK, size],
+  )
+
+  // Actions qui attendent que la nouvelle mise en page soit calculée (dépliage, tout cacher…).
+  useLayoutEffect(() => {
+    const p = pending.current
+    if (!p) return
+    pending.current = null
+    if (p.pick) focusPerson(p.pick)
+    else if (p.view === 'home') goHome(true)
+    else if (p.view === 'overview') goOverview()
+  }, [layout, focusPerson, goHome, goOverview])
+
+  const pick = (id: string) => {
+    setQuery('')
+    inputRef.current?.blur()
+    setHighlight(id)
+    setMode('detail')
+    setActiveBranch(null)
+    setHint(false)
+    stopGlide()
+    settle()
+    // La personne peut se trouver dans une branche repliée : on ouvre seulement ce qu'il faut.
+    const hidden = (full.ancestry[id] ?? []).filter((k) => collapsed.has(k))
+    if (hidden.length) {
+      pending.current = { pick: id }
+      setCollapsed((prev) => {
+        const next = new Set(prev)
+        hidden.forEach((k) => next.delete(k))
+        return next
+      })
+    } else focusPerson(id)
+  }
+
+  const toggleAll = () => {
+    stopGlide()
+    settle()
+    setHint(false)
+    if (collapsed.size === 0) {
+      pending.current = { view: 'home' }
+      setCollapsed(new Set(allKeys))
+    } else {
+      pending.current = { view: 'overview' }
+      setCollapsed(new Set())
+    }
+  }
+
+  // La surbrillance d'une personne trouvée s'efface au bout de quelques secondes.
+  useEffect(() => {
+    const base = focusId ?? null
+    if (highlight === base) return
+    const t = setTimeout(() => setHighlight(base), 6000)
+    return () => clearTimeout(t)
+  }, [highlight, focusId])
+
+  // Clavier mobile : les suggestions du bas restent visibles au-dessus du clavier.
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const update = () => setKb(Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)))
+    update()
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    return () => {
+      vv.removeEventListener('resize', update)
+      vv.removeEventListener('scroll', update)
+    }
+  }, [])
 
   // --- Gestes ---------------------------------------------------------------------------------
   const pointers = useRef(new Map<number, { x: number; y: number }>())
@@ -436,8 +559,7 @@ export function TreeViewer({ people, focusId }: { people: TreePerson[]; focusId?
                 key={c.key}
                 person={person}
                 role={roleLabel(person, rel)}
-                alias={c.alias}
-                focused={!c.alias && c.personId === focusId}
+                focused={c.personId === highlight}
                 x={c.x}
                 y={c.y}
               />
@@ -459,18 +581,98 @@ export function TreeViewer({ people, focusId }: { people: TreePerson[]; focusId?
         </div>
       </div>
 
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-3 pt-3">
+        <form
+          role="search"
+          className="pointer-events-auto relative w-full max-w-md"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (results[0]) pick(results[0].id)
+          }}
+        >
+          <svg className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-soft" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="M16 16l4.5 4.5" />
+          </svg>
+          <input
+            ref={inputRef}
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            aria-label="Rechercher un membre de la famille"
+            placeholder="Rechercher un membre"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+            className="h-12 w-full rounded-full border border-sand bg-paper/95 pl-12 pr-12 text-[16px] text-ink shadow-soft outline-none placeholder:text-ink-soft focus-visible:border-cedar focus-visible:ring-2 focus-visible:ring-cedar/30"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Effacer la recherche"
+              className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full text-ink-soft"
+              onClick={() => {
+                setQuery('')
+                inputRef.current?.focus()
+              }}
+            >
+              <Icon d="M6 6l12 12M18 6L6 18" />
+            </button>
+          )}
+        </form>
+      </div>
+
       <div
         className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-3 pt-6"
-        style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}
+        style={{ bottom: kb, paddingBottom: kb ? 12 : 'calc(12px + env(safe-area-inset-bottom))' }}
       >
         <div className="flex items-end justify-between gap-3 px-4">
-          <p
-            className="pointer-events-none rounded-full border border-sand bg-paper/95 px-4 py-2 text-sm text-ink-soft shadow-soft transition-opacity duration-500"
-            style={{ opacity: hint ? 1 : 0 }}
-            aria-hidden={!hint}
-          >
-            Glissez pour explorer, pincez pour zoomer
-          </p>
+          {searching ? (
+            <div
+              className="pointer-events-auto max-h-[46dvh] w-full max-w-80 self-end overflow-y-auto overscroll-contain"
+              style={{ width: 'calc(100% - 4.5rem)' }}
+              role="listbox"
+              aria-label="Résultats de la recherche"
+            >
+              {results.length === 0 ? (
+                <p className="rounded-2xl border border-sand bg-paper/95 px-4 py-3 text-[15px] text-ink-soft shadow-soft text-pretty">
+                  Aucun membre ne correspond à « {query.trim()} ».
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-1.5">
+                  {results.map((p) => (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-sand bg-paper/95 py-1.5 pl-2 pr-4 text-left shadow-soft"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pick(p.id)}
+                      >
+                        <Avatar id={p.id} firstName={p.firstName} lastName={p.lastName} src={p.thumb} style={{ '--arch-w': '34px' } as React.CSSProperties} />
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate text-[15px] font-semibold leading-tight">{fullName(p)}</span>
+                          <span className="truncate text-[13px] text-ink-soft">{[lifeYears(p), roleLabel(p, rel)].filter(Boolean).join(' · ')}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <p
+              className="pointer-events-none rounded-full border border-sand bg-paper/95 px-4 py-2 text-sm text-ink-soft shadow-soft transition-opacity duration-500"
+              style={{ opacity: hint ? 1 : 0 }}
+              aria-hidden={!hint}
+            >
+              Glissez pour explorer, pincez pour zoomer
+            </p>
+          )}
           <div className="pointer-events-auto ml-auto flex flex-col gap-2">
             <button type="button" className="fab" aria-label="Zoom avant" onClick={() => zoomBy(1.3)}>
               <Icon d="M12 5v14M5 12h14" />
@@ -478,10 +680,21 @@ export function TreeViewer({ people, focusId }: { people: TreePerson[]; focusId?
             <button type="button" className="fab" aria-label="Zoom arrière" onClick={() => zoomBy(1 / 1.3)}>
               <Icon d="M5 12h14" />
             </button>
+            {allKeys.length > 0 && (
+              <button
+                type="button"
+                className="fab"
+                aria-label={collapsed.size === 0 ? 'Tout cacher' : 'Tout afficher'}
+                title={collapsed.size === 0 ? 'Tout cacher' : 'Tout afficher'}
+                onClick={toggleAll}
+              >
+                <Icon d={collapsed.size === 0 ? 'M7 5l5 4 5-4M7 19l5-4 5 4' : 'M7 9l5-4 5 4M7 15l5 4 5-4'} />
+              </button>
+            )}
             <button
               type="button"
               className="fab"
-              aria-label={mode === 'overview' ? "Revenir à l'ancêtre" : "Vue d'ensemble de l'arbre"}
+              aria-label={mode === 'overview' ? 'Revenir au départ' : "Vue d'ensemble de l'arbre"}
               onClick={() => (mode === 'overview' ? goHome() : goOverview())}
             >
               {mode === 'overview' ? (
@@ -493,7 +706,7 @@ export function TreeViewer({ people, focusId }: { people: TreePerson[]; focusId?
           </div>
         </div>
 
-        {layout.branches.length > 1 && (
+        {!searching && layout.branches.length > 1 && (
           <nav className="pointer-events-auto chip-rail" aria-label="Aller à une branche">
             {layout.branches.map((b) => {
               const p = byId.get(b.personId)

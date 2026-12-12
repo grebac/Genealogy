@@ -7,11 +7,10 @@ import type { TreePerson } from './types'
  *
  * Principe
  *  - Un « bloc » (unit) = une personne et son ou ses partenaires, affichés côte à côte.
- *  - Chaque personne est dessinée UNE fois sous ses parents. Le bloc d'un couple est rattaché
- *    à celui des deux qui a des parents (le plus bas dans l'arbre en cas d'égalité).
- *  - Cas des deux conjoints issus de la famille (cousins qui se marient, très fréquent) :
- *    chacun reste dans sa propre branche, et l'un apparaît en plus à côté de son conjoint
- *    sous forme de carte « alias » (même lien vers sa page).
+ *  - Chaque personne est dessinée UNE seule fois. Le bloc d'un couple est rattaché sous les parents
+ *    de celui des deux qui a des parents (le plus bas dans l'arbre en cas d'égalité).
+ *  - Si l'autre conjoint a lui aussi des parents (cousins qui se marient, très fréquent), son trait
+ *    vers ses parents est simplement plus long : il traverse l'arbre jusqu'à sa carte, sans doublon.
  *  - Largeur de chaque sous-arbre = max(largeur du bloc, somme des largeurs des enfants) ;
  *    le bloc est centré au-dessus de ses enfants. Classique, stable, lisible.
  */
@@ -28,7 +27,7 @@ export const METRICS = {
   pad: 48,
 } as const
 
-export type PlacedCard = { key: string; personId: string; x: number; y: number; alias: boolean }
+export type PlacedCard = { key: string; personId: string; x: number; y: number }
 export type Couple = { x1: number; x2: number; y: number }
 /** `from` : ordonnée d'où part le trait vers les enfants (milieu du couple, ou bas de la carte). */
 export type Toggle = { key: string; x: number; y: number; from: number; collapsed: boolean; count: number }
@@ -46,17 +45,23 @@ export type TreeLayout = {
   branches: Branch[]
   /** Point de départ du regard (haut du premier couple). */
   focus: { x: number; y: number }
+  /** Pour chaque personne affichée : centre du bloc (couple) et haut de la rangée. */
+  centres: Record<string, { x: number; y: number }>
+  /**
+   * Pour chaque personne : clés des blocs qu'il faut déplier pour la voir (du plus haut au plus bas).
+   * Significatif sur une mise en page sans repli.
+   */
+  ancestry: Record<string, string[]>
 }
 
-type Member = { id: string; alias: boolean }
 type Node = {
   key: string
   /** Personne pour laquelle ce bloc est accroché sous ses parents (null = bloc racine). */
   personId: string | null
-  members: Member[]
+  members: string[]
   gen: number
   children: Node[]
-  /** Nombre de personnes (hors alias) dans tous les blocs descendants. */
+  /** Nombre de personnes dans tous les blocs descendants. */
   desc: number
   width: number
   childrenW: number
@@ -89,7 +94,7 @@ export function buildTreeLayout(
   const collapsed = opts.collapsed ?? new Set<string>()
 
   if (people.length === 0) {
-    return { width: 0, height: 0, cards: [], links: [], couples: [], toggles: [], branches: [], focus: { x: 0, y: 0 } }
+    return { width: 0, height: 0, cards: [], links: [], couples: [], toggles: [], branches: [], focus: { x: 0, y: 0 }, centres: {}, ancestry: {} }
   }
 
   const byId = new Map(people.map((p) => [p.id, p]))
@@ -187,33 +192,19 @@ export function buildTreeLayout(
 
   // 5. Construction de l'arbre de blocs ------------------------------------------------------------
   const placedUnits = new Set<number>()
-  const appeared = new Set<string>() // personnes déjà dessinées (carte non alias)
 
-  const blank = (key: string, personId: string | null, members: Member[], g: number): Node => ({
+  const blank = (key: string, personId: string | null, members: string[], g: number): Node => ({
     key, personId, members, gen: g, children: [], desc: 0, width: 0, childrenW: 0, x: 0, y: 0,
   })
-
-  const makeSolo = (id: string): Node => {
-    appeared.add(id)
-    return blank(`s${id}`, id, [{ id, alias: false }], gen.get(id)!)
-  }
 
   const makeFull = (u: number): Node => {
     placedUnits.add(u)
     const host = hostOf[u]
-    const members = orderMembers(u, host).map((id) => ({
-      id,
-      alias: host !== null && isBlood(id) && id !== host,
-    }))
-    for (const m of members) if (!m.alias) appeared.add(m.id)
-    const n = blank(`u${u}`, host, members, unitGen(u))
+    const n = blank(`u${u}`, host, orderMembers(u, host), unitGen(u))
     for (const c of kidsOfUnit.get(u) ?? []) {
       const cu = unitIdx.get(c)!
-      if (hostOf[cu] === c) {
-        if (!placedUnits.has(cu)) n.children.push(makeFull(cu))
-      } else if (!appeared.has(c)) {
-        n.children.push(makeSolo(c)) // conjoint de la famille : reste dans sa propre branche
-      }
+      // Seul l'hôte d'un bloc l'accroche sous ses parents ; l'autre conjoint y est relié par un trait long.
+      if (hostOf[cu] === c && !placedUnits.has(cu)) n.children.push(makeFull(cu))
     }
     return n
   }
@@ -222,14 +213,13 @@ export function buildTreeLayout(
   units.forEach((_, u) => {
     if (hostOf[u] === null && !placedUnits.has(u)) roots.push(makeFull(u))
   })
-  // Filets de sécurité (données incohérentes) : tout le monde doit apparaître.
+  // Filet de sécurité (données incohérentes, cycles) : tout le monde doit apparaître.
   units.forEach((_, u) => {
     if (!placedUnits.has(u)) roots.push(makeFull(u))
   })
-  for (const p of sorted) if (!appeared.has(p.id)) roots.push(makeSolo(p.id))
 
   const countDesc = (n: Node): number => {
-    n.desc = n.children.reduce((s, c) => s + c.members.filter((m) => !m.alias).length + countDesc(c), 0)
+    n.desc = n.children.reduce((s, c) => s + c.members.length + countDesc(c), 0)
     return n.desc
   }
   roots.forEach(countDesc)
@@ -267,16 +257,43 @@ export function buildTreeLayout(
   const links: string[] = []
   const couples: Couple[] = []
   const toggles: Toggle[] = []
+  const centres: Record<string, { x: number; y: number }> = {}
+  const ancestry: Record<string, string[]> = {}
+  const drawn = new Map<number, Node>() // blocs visibles, par numéro de bloc
+  const linked = new Set<string>() // enfants déjà reliés à leurs parents
   let maxY = 0
 
-  const visit = (n: Node) => {
-    n.members.forEach((m, i) => {
-      cards.push({ key: `${m.id}${m.alias ? '~' : ''}`, personId: m.id, x: cardX(n, i), y: n.y, alias: m.alias })
+  /** Trait d'un bloc de parents vers la carte d'un enfant. */
+  const linkChild = (n: Node, child: string, tx: number, ty: number) => {
+    const idxs = rel.parents
+      .get(child)!
+      .map((pid) => n.members.indexOf(pid))
+      .filter((i) => i >= 0)
+      .sort((a, b) => a - b)
+    const centre = (i: number) => cardX(n, i) + cardW / 2
+    let sx: number
+    let sy: number
+    if (idxs.length >= 2) {
+      sx = (centre(idxs[0]) + centre(idxs[idxs.length - 1])) / 2 // milieu du couple
+      sy = n.y + avatarCy
+    } else {
+      sx = idxs.length === 1 ? centre(idxs[0]) : n.x + unitW(n) / 2
+      sy = n.y + cardH
+    }
+    links.push(elbow(sx, sy, tx, ty, n.y + cardH + rowGap / 2))
+  }
+
+  const visit = (n: Node, path: string[]) => {
+    drawn.set(unitIdx.get(n.members[0])!, n)
+    n.members.forEach((id, i) => {
+      cards.push({ key: id, personId: id, x: cardX(n, i), y: n.y })
+      centres[id] = { x: n.x + unitW(n) / 2, y: n.y }
+      ancestry[id] = path
     })
     maxY = Math.max(maxY, n.y + cardH)
 
     for (let i = 0; i < n.members.length - 1; i++) {
-      if (rel.partners.get(n.members[i].id)!.has(n.members[i + 1].id)) {
+      if (rel.partners.get(n.members[i])!.has(n.members[i + 1])) {
         couples.push({ x1: cardX(n, i) + cardW, x2: cardX(n, i + 1), y: n.y + avatarCy })
       }
     }
@@ -294,30 +311,27 @@ export function buildTreeLayout(
 
     for (const c of kids(n)) {
       const child = c.personId!
-      const idxs = rel.parents
-        .get(child)!
-        .map((pid) => n.members.findIndex((m) => m.id === pid))
-        .filter((i) => i >= 0)
-        .sort((a, b) => a - b)
-      const centre = (i: number) => cardX(n, i) + cardW / 2
-      let sx: number
-      let sy: number
-      if (idxs.length >= 2) {
-        sx = (centre(idxs[0]) + centre(idxs[idxs.length - 1])) / 2 // milieu du couple
-        sy = n.y + avatarCy
-      } else {
-        sx = idxs.length === 1 ? centre(idxs[0]) : n.x + unitW(n) / 2
-        sy = n.y + cardH
-      }
-      const ci = c.members.findIndex((m) => m.id === child && !m.alias)
-      links.push(elbow(sx, sy, cardX(c, ci) + cardW / 2, c.y, n.y + cardH + rowGap / 2))
-      visit(c)
+      linkChild(n, child, cardX(c, c.members.indexOf(child)) + cardW / 2, c.y)
+      linked.add(child)
+      visit(c, [...path, n.key])
     }
   }
-  roots.forEach(visit)
+  roots.forEach((r) => visit(r, []))
+
+  // Conjoints qui ont aussi leurs parents dans l'arbre : trait long de leurs parents jusqu'à leur carte.
+  for (const p of sorted) {
+    const ps = rel.parents.get(p.id)!
+    if (ps.length === 0) continue
+    const cu = unitIdx.get(p.id)!
+    const cn = drawn.get(cu)
+    const pn = drawn.get(unitIdx.get(ps[0])!)
+    if (!cn || !pn || linked.has(p.id)) continue
+    const i = cn.members.indexOf(p.id)
+    linkChild(pn, p.id, cardX(cn, i) + cardW / 2, cn.y)
+  }
 
   // Une branche est visée au centre de son bloc (le couple), qui est aussi le centre de ses descendants.
-  const cardCentre = (n: Node) => ({ personId: n.personId ?? n.members[0].id, x: n.x + unitW(n) / 2, y: n.y })
+  const cardCentre = (n: Node) => ({ personId: n.personId ?? n.members[0], x: n.x + unitW(n) / 2, y: n.y })
   const top = roots.length === 1 ? kids(roots[0]) : roots
   const branches: Branch[] = top.map(cardCentre)
 
@@ -330,5 +344,7 @@ export function buildTreeLayout(
     toggles,
     branches,
     focus: { x: roots[0].x + unitW(roots[0]) / 2, y: roots[0].y },
+    centres,
+    ancestry,
   }
 }

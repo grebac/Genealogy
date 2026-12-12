@@ -45,20 +45,18 @@ const verify = (label: string, collapsed: Set<string>) => {
     check(c.x >= 0 && c.x + cardW <= layout.width, `${label}: ${c.key} hors cadre en largeur`)
     check(c.y + cardH <= layout.height, `${label}: ${c.key} hors cadre en hauteur`)
   }
-  // 3. Une seule carte « réelle » par personne (sauf si la branche est repliée)
+  // 3. Une seule carte par personne, jamais de doublon (sauf branches repliées : alors moins de cartes)
   const real = new Map<string, number>()
-  for (const c of layout.cards) if (!c.alias) real.set(c.personId, (real.get(c.personId) ?? 0) + 1)
+  for (const c of layout.cards) real.set(c.personId, (real.get(c.personId) ?? 0) + 1)
   for (const [id, n] of real) check(n === 1, `${label}: ${id} dessiné ${n} fois`)
   if (collapsed.size === 0) {
     check(real.size === people.length, `${label}: ${real.size}/${people.length} personnes dessinées`)
-    const aliases = layout.cards.filter((c) => c.alias).map((c) => c.personId)
-    check(aliases.length === 1 && ['mehdi', 'imane'].includes(aliases[0]), `${label}: alias attendu pour le mariage entre cousins, obtenu [${aliases}]`)
-    // Chaque personne qui a des parents est reliée à eux : 14 enfants dans la démo
+    // Chaque personne qui a des parents est reliée à eux (y compris le conjoint d'un mariage entre cousins)
     const withParents = people.filter((p) => p.parentIds.length).length
     check(layout.links.length === withParents, `${label}: ${layout.links.length} liens pour ${withParents} enfants`)
   }
   // 4. Un enfant est toujours plus bas que ses parents
-  const yOf = new Map(layout.cards.filter((c) => !c.alias).map((c) => [c.personId, c.y]))
+  const yOf = new Map(layout.cards.map((c) => [c.personId, c.y]))
   for (const p of people) for (const parent of p.parentIds) {
     if (yOf.has(p.id) && yOf.has(parent)) check(yOf.get(p.id)! > yOf.get(parent)!, `${label}: ${p.id} pas sous ${parent}`)
   }
@@ -67,6 +65,7 @@ const verify = (label: string, collapsed: Set<string>) => {
 
 const full = verify('déplié', new Set())
 console.log(`déplié : ${full.cards.length} cartes, ${full.links.length} liens, ${full.couples.length} couples, ${full.toggles.length} boutons, ${Math.round(full.width)}×${Math.round(full.height)} px`)
+check(Object.keys(full.centres).length === people.length, 'centres : une entrée par personne')
 console.log('branches :', full.branches.map((b) => b.personId).join(', '))
 
 // Tous les replis possibles (un bouton à la fois, puis tous ensemble)
@@ -83,7 +82,7 @@ const broken: TreePerson[] = [
   { ...people[2], id: 'c', parentIds: ['c'], partnerIds: ['a'] },
 ]
 const cyc = buildTreeLayout(broken)
-check(new Set(cyc.cards.filter((c) => !c.alias).map((c) => c.personId)).size === 3, 'données cycliques : tout le monde doit apparaître')
+check(new Set(cyc.cards.map((c) => c.personId)).size === 3 && cyc.cards.length === 3, 'données cycliques : tout le monde doit apparaître')
 
 console.log(failures === 0 ? '\n✔ mise en page OK' : `\n✘ ${failures} problème(s)`)
 process.exit(failures === 0 ? 0 : 1)

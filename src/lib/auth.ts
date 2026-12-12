@@ -20,6 +20,10 @@ export const getSettings = cache(async () => {
     siteTitle: settings.siteTitle || 'Famille Amrani',
     tagline: settings.tagline || '',
     publicTree: Boolean(settings.publicTree),
+    startPersonId: settings.startPerson
+      ? String(typeof settings.startPerson === 'object' ? settings.startPerson.id : settings.startPerson)
+      : null,
+    initialZoom: Math.min(200, Math.max(30, Number(settings.initialZoom) || 100)),
   }
 })
 
